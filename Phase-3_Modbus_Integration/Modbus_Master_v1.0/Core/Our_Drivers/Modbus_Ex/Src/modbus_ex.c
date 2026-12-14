@@ -102,16 +102,27 @@ void Modbus_Master_Control(Modbus_t *modbus)
 			break;
 
 		case Write_Multiple_Coils:
+		{
+			uint8_t coilByteCount;
 
 			modbus->txMessage.txData[modbus->txMessage.txIndex++] = MSB(modbus->txMessage.startAddress);
 			modbus->txMessage.txData[modbus->txMessage.txIndex++] = LSB(modbus->txMessage.startAddress);
 			modbus->txMessage.txData[modbus->txMessage.txIndex++] = MSB(modbus->txMessage.numOfRegisters);
 			modbus->txMessage.txData[modbus->txMessage.txIndex++] = LSB(modbus->txMessage.numOfRegisters);
-			modbus->txMessage.txData[modbus->txMessage.txIndex++] = LSB(modbus->txMessage.writeData[0]);	// Bayt Sayısı
-			modbus->txMessage.txData[modbus->txMessage.txIndex++] = MSB(modbus->txMessage.writeData[1]);
-			modbus->txMessage.txData[modbus->txMessage.txIndex++] = LSB(modbus->txMessage.writeData[1]);
+
+			coilByteCount = LSB(modbus->txMessage.writeData[0]);
+			modbus->txMessage.txData[modbus->txMessage.txIndex++] = coilByteCount;
+
+			// Bayt sayısı kadar veri gönder; 1-8 coil için tek bayt,
+			// 9-16 coil için iki bayt yeterlidir.
+			for(uint8_t i = 0; i < coilByteCount; i++)
+			{
+				modbus->txMessage.txData[modbus->txMessage.txIndex++] =
+					(uint8_t)(modbus->txMessage.writeData[1] >> (8U * i));
+			}
 
 			break;
+		}
 
 		case Write_Multiple_Registers:
 
@@ -494,12 +505,20 @@ void Modbus_Write_Single_Register(Modbus_t *modbus, uint8_t slaveId, uint16_t nu
 
 void Modbus_Write_Multiple_Coils(Modbus_t *modbus, uint8_t slaveId, uint16_t startAddress, uint16_t numOfCoils, uint16_t coilStatus)
 {
+	// API tek bir 16-bit coil durumu tasiyor; daha fazlasi sessizce
+	// bozuk bir cerceve uretirdi.
+	if((numOfCoils == 0U) || (numOfCoils > 16U))
+	{
+		modbus->errorCode = Invalid_Data_Value;
+		return;
+	}
+
 	modbus->txMessage.funtionCode			= Write_Multiple_Coils;
 	modbus->txMessage.slaveAddress			= slaveId;
 	modbus->txMessage.startAddress			= startAddress;
 	modbus->txMessage.numOfRegisters		= numOfCoils;
 
-	modbus->txMessage.writeData[0] = (ceil((double)numOfCoils / 8));
+	modbus->txMessage.writeData[0] = (numOfCoils + 7U) / 8U;
 	modbus->txMessage.writeData[1] = coilStatus;
 
 	if(modbus->state == Idle && !modbus->txMessage.newSendMessageStatus)
@@ -511,6 +530,14 @@ void Modbus_Write_Multiple_Coils(Modbus_t *modbus, uint8_t slaveId, uint16_t sta
 
 void Modbus_Write_Multiple_Registers(Modbus_t *modbus, uint8_t slaveId, uint16_t startAddress, uint16_t numOfRegisters, uint16_t* data)
 {
+	// Modbus'ta tek istekte en fazla 123 register yazilabilir.
+	// Daha buyuk degerler txData/writeData tamponlarini tasiriyordu.
+	if((numOfRegisters == 0U) || (numOfRegisters > 123U) || (data == NULL))
+	{
+		modbus->errorCode = Invalid_Data_Value;
+		return;
+	}
+
 	modbus->txMessage.funtionCode			= Write_Multiple_Registers;
 	modbus->txMessage.slaveAddress			= slaveId;
 	modbus->txMessage.startAddress			= startAddress;
@@ -518,7 +545,7 @@ void Modbus_Write_Multiple_Registers(Modbus_t *modbus, uint8_t slaveId, uint16_t
 
 	modbus->txMessage.writeData[0] = numOfRegisters * 2;
 
-	for(int i = 0; i < numOfRegisters; i++)
+	for(uint16_t i = 0; i < numOfRegisters; i++)
 	{
 		modbus->txMessage.writeData[i + 1] = data[i];
 	}

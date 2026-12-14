@@ -16,7 +16,7 @@
 #include "string.h"
 
 #define MODBUS_RX_MAX_SIZE		256
-#define MODBUS_TX_MAX_SIZE		252
+#define MODBUS_TX_MAX_SIZE		256
 
 typedef enum
 {
