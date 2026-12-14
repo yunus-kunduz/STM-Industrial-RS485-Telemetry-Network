@@ -15,7 +15,7 @@
 #include "stdbool.h"
 #include "string.h"
 
-#define MODBUS_RX_MAX_SIZE		64
+#define MODBUS_RX_MAX_SIZE		256
 #define MODBUS_TX_MAX_SIZE		252
 
 typedef enum
@@ -61,8 +61,8 @@ typedef struct
 	uint8_t 				slaveAddress;
 	uint8_t					functionCode;
 	uint8_t					rxData[MODBUS_RX_MAX_SIZE];
-	uint8_t					rxIndex;
-	uint8_t					messageLength;
+	uint16_t				rxIndex;
+	uint16_t				messageLength;
 	Tick_Time_t				rxTime;
 	uint16_t				crc16;
 	bool					newReceiveMessageStatus;

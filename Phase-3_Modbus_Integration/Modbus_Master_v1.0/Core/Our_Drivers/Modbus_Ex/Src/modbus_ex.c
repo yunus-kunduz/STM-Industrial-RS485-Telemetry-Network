@@ -161,12 +161,17 @@ void Modbus_Master_Control(Modbus_t *modbus)
 				// Yanıt, beklenen bağımlı cihazdan geldi, mesajı işlemeye başla
 				modbus->state = Processing_Reply;
 				modbus->rxMessage.newReceiveMessageStatus = false;
+				modbus->rxMessage.messageLength = 0;
+				modbus->rxMessage.rxIndex = 0;
+				// Cevabın tamamlanması için yeni bir zaman aşımı başlat
+				Tick_Timer_Set_Time(&waitResponseTime, 1000);
 			}
 			else
 			{
 				// Gelen yanıt farklı bir bağımlı cihazdan geldi, yoksay ve beklemeye devam et
 				// Ring Buffer Temizle
 				Ring_Buffer_Clear(&usart2_InRb);
+				modbus->rxMessage.newReceiveMessageStatus = false;
 			}
 		}
 		else
@@ -191,6 +196,7 @@ void Modbus_Master_Control(Modbus_t *modbus)
 			modbus->errorCode = Invalid_Function_Code;
 			modbus->state	  = Processing_Error;
 			Tick_Timer_Set_Time(&errorTime, 1000);
+			break; // Hatalı çerçeveyi işlemeye devam etme
 		}
 		// İstisna Mesajı kontrolü yap
 		if(bitRead(modbus->rxMessage.functionCode, 7))
@@ -198,6 +204,7 @@ void Modbus_Master_Control(Modbus_t *modbus)
 			modbus->errorCode 	= usart2_InRb.pBuffer[2];
 			modbus->state 		= Processing_Error;
 			Tick_Timer_Set_Time(&errorTime, 1000);
+			break; // İstisna yanıtı normal veri gibi işlenmemeli
 		}
 
 		// Gelen data uzunluğunu al
@@ -214,13 +221,27 @@ void Modbus_Master_Control(Modbus_t *modbus)
 		}
 
 		// Wait all data
-		if((usart2_InRb.writePoint >= modbus->rxMessage.messageLength && modbus->rxMessage.messageLength != 0))
+		if((usart2_InRb.writePoint >= modbus->rxMessage.messageLength) &&
+		   (modbus->rxMessage.messageLength != 0U))
 		{
+			uint16_t frameLength = modbus->rxMessage.messageLength;
 			modbus->rxMessage.messageLength = 0;
+
+			// Çerçeve boyutu tamponu aşamaz. Aksi halde memcpy taşar.
+			if((frameLength > sizeof(modbus->rxMessage.rxData)) ||
+			   (frameLength < 2U))
+			{
+				modbus->errorCode = Invalid_CRC;
+				modbus->state = Processing_Error;
+				Ring_Buffer_Clear(&usart2_InRb);
+				Tick_Timer_Set_Time(&errorTime, 1000);
+				break;
+			}
+
 			// CRC Kontrolü Yap
 			modbus->rxMessage.crc16 = 0xFFFF;
-			memcpy(modbus->rxMessage.rxData, usart2_InRb.pBuffer, usart2_InRb.writePoint);
-			modbus->rxMessage.rxIndex = usart2_InRb.writePoint;
+			memcpy(modbus->rxMessage.rxData, usart2_InRb.pBuffer, frameLength);
+			modbus->rxMessage.rxIndex = frameLength;
 			modbus->rxMessage.crc16   = CRC16_Calculate_With_LookUp_Table(modbus->rxMessage.rxData, (modbus->rxMessage.rxIndex - 2));
 
 			if(LSB(modbus->rxMessage.crc16) != modbus->rxMessage.rxData[modbus->rxMessage.rxIndex - 2] ||
@@ -264,13 +285,19 @@ void Modbus_Master_Control(Modbus_t *modbus)
 
 				case Read_Input_Registers:
 
-					uint8_t dataLength = modbus->rxMessage.rxData[2] / 2;
-					uint8_t index = 3;
+					uint16_t dataLength = modbus->rxMessage.rxData[2] / 2U;
+					const uint16_t maxRegisters = sizeof(analogValue) / sizeof(analogValue[0]);
 
-					for(int i = 0; i < dataLength; i++)
-					{						 	// LSB													// MSB
-						analogValue[i] = (modbus->rxMessage.rxData[(index + 1) + i]) | (modbus->rxMessage.rxData[index + i] << 8);
-						index += 1;
+					if(dataLength > maxRegisters)
+					{
+						dataLength = maxRegisters;
+					}
+
+					for(uint16_t i = 0; i < dataLength; i++)
+					{
+						// Modbus register verisi büyük-endian gelir.
+						analogValue[i] = ((uint16_t)modbus->rxMessage.rxData[3U + (2U * i)] << 8) |
+						                  (uint16_t)modbus->rxMessage.rxData[4U + (2U * i)];
 					}
 
 					break;
@@ -332,6 +359,15 @@ void Modbus_Master_Control(Modbus_t *modbus)
 
 				modbus->state = Idle;
 			}
+		}
+		else if(Tick_Timer_Check_Elapsed_Time(&waitResponseTime))
+		{
+			// Çerçevenin kalanı gelmedi; sonsuz Processing_Reply yerine
+			// timeout hatasına geç ve tamponu temizle.
+			modbus->errorCode = Timeout;
+			modbus->state = Processing_Error;
+			Ring_Buffer_Clear(&usart2_InRb);
+			Tick_Timer_Set_Time(&errorTime, 1000);
 		}
 
 		break;

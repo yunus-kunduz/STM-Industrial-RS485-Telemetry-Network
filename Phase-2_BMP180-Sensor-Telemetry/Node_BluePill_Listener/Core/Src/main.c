@@ -93,7 +93,7 @@ int main(void)
 
   HAL_GPIO_WritePin(RS485_DIR_GPIO_Port, RS485_DIR_Pin, GPIO_PIN_RESET);
 
-    uint8_t rx_buffer[25];     // Gelen veriyi tutacağımız boş bir dizi
+    uint8_t rx_buffer[96];     // Değişken uzunluktaki metin mesajı için yeterli tampon
 
   /* USER CODE END 2 */
 
@@ -104,8 +104,30 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  // Master'dan 22 karakterlik mesajı bekler ("Merhaba RS485 Hatti!\r\n")
-	        if (HAL_UART_Receive(&huart1, rx_buffer, 22, 1000) == HAL_OK)
+	  // Master değişken uzunlukta metin gönderiyor; satır sonuna ('\n')
+	        // kadar bayt bayt oku. Sabit 22 baytlık okuma, kısa/uzun
+	        // mesajlarda çerçeveyi bozuyordu.
+	        uint16_t rx_index = 0;
+	        uint8_t rx_byte;
+
+	        while (rx_index < (sizeof(rx_buffer) - 1U))
+	        {
+	            if (HAL_UART_Receive(&huart1, &rx_byte, 1, 1000) != HAL_OK)
+	            {
+	                break; // Zaman aşımı: kısmi mesajı bırak
+	            }
+
+	            rx_buffer[rx_index++] = rx_byte;
+
+	            if (rx_byte == '\n')
+	            {
+	                break; // Satır tamamlandı
+	            }
+	        }
+
+	        rx_buffer[rx_index] = '\0';
+
+	        if (rx_index > 0U)
 	        {
 	            // Eğer mesaj başarıyla geldiyse BluePill üzerindeki LED'i yak-söndür
 	            HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
